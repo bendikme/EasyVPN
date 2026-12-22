@@ -216,10 +216,24 @@
             </Grid>
         </Border>
 
-        <!-- ============================================================ banners: what went wrong in the app -->
-        <Border Grid.Row="1" Style="{StaticResource BannerStyle}" Visibility="{Binding Error, Converter={StaticResource Visible}}">
-            <TextBlock Text="{Binding Error}" TextWrapping="Wrap" />
-        </Border>
+        <!-- ============================================================ banners: what went wrong in the app, and with OpenVPN on this PC -->
+        <StackPanel Grid.Row="1">
+            <Border Style="{StaticResource BannerStyle}" Visibility="{Binding Error, Converter={StaticResource Visible}}">
+                <TextBlock Text="{Binding Error}" TextWrapping="Wrap" />
+            </Border>
+            <Border Style="{StaticResource WarningBannerStyle}" Visibility="{Binding OpenVpnMessage, Converter={StaticResource Visible}}">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right"
+                            Margin="16,0,0,0"
+                            VerticalAlignment="Center"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Content="Restart now"
+                            Click="OnRestartClick"
+                            Visibility="{Binding RestartNeeded, Converter={StaticResource Visible}}" />
+                    <TextBlock VerticalAlignment="Center" TextWrapping="Wrap" Text="{Binding OpenVpnMessage}" />
+                </DockPanel>
+            </Border>
+        </StackPanel>
 
         <!-- ============================================================
              Body: facilities on the left, the selected one on the right

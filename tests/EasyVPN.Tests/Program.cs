@@ -1,3 +1,4 @@
+extern alias AppAssembly;
 extern alias GatewayAppAssembly;
 
 using System.Net;
@@ -9,6 +10,8 @@ using EasyVPN.Gateway;
 using OpenVpnProfile = GatewayAppAssembly::EasyVPN.GatewayApp.OpenVpnProfile;
 using FacilitiesViewModel = GatewayAppAssembly::EasyVPN.GatewayApp.FacilitiesViewModel;
 using TosiClient = GatewayAppAssembly::EasyVPN.GatewayApp.TosiClient;
+using ConnectionView = AppAssembly::EasyVPN.ConnectionView;
+using Notices = AppAssembly::EasyVPN.Notices;
 
 // No VPN software, network changes, administrator rights or test packages are required.
 var root = Path.Combine(Path.GetTempPath(), "EasyVPN.Tests", Guid.NewGuid().ToString("N"));
@@ -237,7 +240,8 @@ try
         listener.Stop();
         new AgentSettings { Gateway = $"127.0.0.1:{port}", AccessKey = "test" }.Save();
         var log = new RecentLog();
-        var session = new Session(new Tunnel(log), new Layer2Link(log), log);
+        var openVpn = new OpenVpnSetup(root, new Version(2, 5), workstation: true, () => true, () => true, log, enabled: false);
+        var session = new Session(new Tunnel(log), new Layer2Link(openVpn, log), log);
         Field(session, "_carried").SetValue(session, FacilityInfo() with { Layer2 = true });
         // Disconnect has already cleared _wanted, but the gateway request failed.
         await (Task)Invoke(session, "PollAsync", CancellationToken.None)!;
@@ -261,6 +265,101 @@ try
         Equal(-1, code);
         Require(lines.Any(l => l.Contains("was stopped")), "Timeout was not reported");
     });
+    await Check("OpenVPN is installed only when what is there will not do", () =>
+    {
+        var minimum = new Version(2, 6);
+        OpenVpnProduct.Step Next(string? version, string features, bool files = true, bool old = false) =>
+            new OpenVpnProduct(version is null ? null : Version.Parse(version), features.Split(',')).Next(files, old, minimum, OpenVpnSetup.Ours);
+        const string all = "OpenVPN,Drivers,Drivers.TAPWindows6,Drivers.OvpnDco";
+
+        Equal(OpenVpnProduct.Step.Install, Next(null, "", files: false));
+        Equal(OpenVpnProduct.Step.RemoveOld, Next(null, "", old: true));
+        Equal(OpenVpnProduct.Step.None, Next("2.6.1201", all));
+        Equal(OpenVpnProduct.Step.None, Next("2.7.1001", all));
+        Equal(OpenVpnProduct.Step.None, Next("2.8.1", all));
+        // Too old, or without the TAP driver.
+        Equal(OpenVpnProduct.Step.Install, Next("2.5.1001", all));
+        Equal(OpenVpnProduct.Step.Install, Next("2.6.1201", "OpenVPN,Drivers,Drivers.OvpnDco"));
+        Equal(OpenVpnProduct.Step.Install, Next("2.7.1001", "OpenVPN,Drivers"));
+        // Never put an older one over a newer one.
+        Equal(OpenVpnProduct.Step.AddDriver, Next("2.8.1", "OpenVPN,Drivers"));
+        // Files gone.
+        Equal(OpenVpnProduct.Step.Install, Next("2.6.1201", all, files: false));
+        Equal(OpenVpnProduct.Step.Repair, Next("2.7.1001", all, files: false));
+    });
+    await Check("An OpenVPN upgrade keeps the features there", () =>
+    {
+        Equal("OpenVPN,Drivers,Drivers.TAPWindows6,Drivers.OvpnDco", new OpenVpnProduct(null, []).FeaturesToInstall);
+        Equal("OpenVPN,Drivers,Drivers.TAPWindows6,Drivers.OvpnDco,OpenVPN.GUI,OpenVPN.Service",
+            new OpenVpnProduct(new(2, 5, 9), ["OpenVPN", "OpenVPN.GUI", "OpenVPN.Service", "Drivers", "Drivers.Wintun"]).FeaturesToInstall);
+    });
+    await Check("The Layer 2 script's status", () =>
+    {
+        Equal(new Layer2Setup.State(true, true, false, false, 10), Layer2Setup.Read(["adapter=True", "tapctl=True", "bridged=False", "drivers=False", "problem=10"]));
+        // Cut short, by an error say: nothing to put right.
+        Equal(new Layer2Setup.State(false, false, false), Layer2Setup.Read(["Something went wrong"]));
+    });
+    await CheckAsync("The Layer 2 script reads this machine", async () =>
+    {
+        var lines = new List<string>();
+        var script = Path.Combine(AppContext.BaseDirectory, "layer2.ps1");
+        Equal(0, await PowerShell.RunFileAsync(script, ["Status"], new Dictionary<string, string>(), TimeSpan.FromMinutes(1), lines.Add, CancellationToken.None));
+        Equal("adapter,tapctl,bridged,drivers,problem", string.Join(',', lines.Select(l => l.Split('=')[0])));
+    });
+    await Check("A restart needed is kept in a volatile key", () =>
+    {
+        var path = $@"Software\EasyVPN.Tests.{Guid.NewGuid():N}";
+        using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(path);
+        try
+        {
+            Require(!WindowsRestart.IsNeeded(key), "A restart is needed before anything asked for one");
+            WindowsRestart.Need(key);
+            WindowsRestart.Need(key);
+            Require(WindowsRestart.IsNeeded(key), "The need for a restart was lost");
+            // Windows takes no lasting key under a volatile one: that is how it shows.
+            using var needed = key.OpenSubKey(@"SOFTWARE\EasyVPN\RestartNeeded", writable: true)!;
+            try
+            {
+                needed.CreateSubKey("lasting").Dispose();
+                Require(false, "The key outlives a restart");
+            }
+            catch (IOException)
+            {
+                // As it should be.
+            }
+        }
+        finally
+        {
+            Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(path);
+        }
+    });
+    await Check("A restart needed is notified once, also by an agent just updated", () =>
+    {
+        var notices = new Notices();
+        var idle = new ConnectionView(true, ConnectionState.Disconnected, null, null, null);
+        Equal(0, notices.Next(idle, false).Count);
+        Equal(1, notices.Next(idle with { AgentOnline = false }, false).Count);
+        Equal("Restart needed", notices.Next(idle with { Restart = "Restart Windows." }, false).Single().Title);
+        Equal(0, notices.Next(idle with { Restart = "Restart Windows." }, false).Count);
+    });
+    await CheckAsync("A download that is not the one expected is not kept", async () =>
+    {
+        using var http = new System.Net.Http.HttpClient(new Answer("something else"));
+        var path = Path.Combine(root, "installer.msi");
+        try
+        {
+            await Download.ToFileAsync(http, "https://downloads.example/installer.msi", path, new string('0', 64), CancellationToken.None);
+            Require(false, "A download with the wrong hash was kept");
+        }
+        catch (InvalidDataException)
+        {
+            Equal(0, Directory.GetFiles(root, "installer.msi*").Length);
+        }
+        await Download.ToFileAsync(http, "https://downloads.example/installer.msi", path, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("something else"u8)), CancellationToken.None);
+        Equal("something else", File.ReadAllText(path));
+    });
+    if (args.Contains("--openvpn"))
+        await CheckAsync("OpenVPN installed, beside another VPN client's TAP driver", () => OpenVpnChecks.RunAsync(root, args[^1]));
     if (args.Contains("--services"))
         await CheckAsync("Gateway service API, guards and connection lifecycle", () => ServiceChecks.RunAsync(root));
 }
@@ -302,4 +401,11 @@ static async Task OnSta(Action action)
     thread.SetApartmentState(ApartmentState.STA);
     thread.Start();
     await completion.Task;
+}
+
+/// <summary>Answers every request with the same text.</summary>
+internal sealed class Answer(string text) : System.Net.Http.HttpMessageHandler
+{
+    protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request, CancellationToken ct) =>
+        Task.FromResult(new System.Net.Http.HttpResponseMessage(HttpStatusCode.OK) { Content = new System.Net.Http.StringContent(text) });
 }

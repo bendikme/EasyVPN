@@ -9,8 +9,9 @@
   the notification area of everyone who signs in to the gateway. The same folder, service, rule
   and app as build\install-gateway.ps1.
 
-  What a facility needs beyond that - its customer's VPN client; OpenVPN for Layer 2 - is installed
-  separately. The app checks for it and says what is missing.
+  OpenVPN is installed by the service a moment after it starts: one MSI cannot install another. The
+  app asks for a restart when Windows needs one for it. Any other VPN client a facility needs is
+  installed separately. The app checks for it and says what is missing.
 
   The settings, access key, certificate, facilities and any connectors of one's own live in
   %ProgramData%\EasyVPN\Gateway, which nothing here touches: install, upgrade and uninstall all

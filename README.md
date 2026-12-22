@@ -106,6 +106,11 @@ lifecycle. That check needs local port 8428 free and replaces sharing and VPN co
 stand-ins; it does not change adapters, routes, DNS or Internet Connection Sharing. Real VPN
 clients and packet forwarding still need testing on a configured gateway and workstation.
 
+Every push also runs them on GitHub (`.github/workflows/tests.yml`), and there, on machines to be
+thrown away, OpenVPN's setup for real (`--openvpn`: beside the TAP driver eCatcher brings, after
+that has been put back over it, and over an older OpenVPN), and both installers, silently, until
+their services have OpenVPN in order.
+
 The tunnel checks cover the packet link and the hub's rules; with `--admin`, run as administrator,
 they also go through real Wintun adapters and Windows' own network stack - test adapters on
 198.18.250-251.x and a firewall rule letting ping in from there, all gone afterwards.
@@ -162,8 +167,8 @@ the foot - the connection, the service, updates. Between them:
   one Tosi Client);
 - what the gateway itself lacks, in a banner at the top with a button that fixes it or shows where
   to: the firewall rule, Internet Connection Sharing (the *Internet Connection Sharing (ICS)*
-  service must not be disabled, nor sharing forbidden by group policy), and for Layer 2 OpenVPN,
-  the *EasyVPN L2* adapter and its bridge - and mistakes in `facilities.json`;
+  service must not be disabled, nor sharing forbidden by group policy), [OpenVPN](#openvpn), and
+  for Layer 2 the *EasyVPN L2* adapter and its bridge - and mistakes in `facilities.json`;
 - its activity, at the foot, which folds away.
 
 *Workstations* shows what each of them needs: the gateway's address and certificate fingerprint,
@@ -200,8 +205,8 @@ For VPN clients that need someone to sign in (MFA, SAML), set the gateway to log
 desktop that an administrator can reach with Remote Desktop, and sign in there.
 `EasyVPN.Gateway.exe info`, in an administrator console, prints the address, key and fingerprint too.
 
-The customers' VPN clients are not part of EasyVPN: install each one the way its vendor says. The
-gateway app says which facility is still missing its client. Some customers send an installer with
+Except for [OpenVPN](#openvpn), the customers' VPN clients are not part of EasyVPN: install each one
+the way its vendor says. The gateway app says which facility is still missing its client. Some customers send an installer with
 their settings built in, such as Sophos's *client and configuration* package or a preconfigured
 Ivanti, FortiClient or GlobalProtect installer: run it on the gateway once, then point the facility
 at what it installed (the profile it left, its connection's name, its server).
@@ -246,6 +251,36 @@ The shortcut is set in `%LOCALAPPDATA%\EasyVPN\app.json` (`"hotkey": "Ctrl+Alt+F
 `.\install-gateway.ps1`, or `.\install-client.ps1 -Gateway gw01 -AccessKey <key>`; `-Uninstall`
 removes it again. They use the same folders and services as the installers, so remove one kind
 before installing the other.
+
+## OpenVPN
+
+The gateway and every workstation install OpenVPN by themselves: the gateway for its OpenVPN
+facilities, and both for its TAP driver, which [Layer 2 facilities](#layer-2-facilities) need. The
+service sees to it a moment after it starts and every half hour (`OpenVpnSetup.cs`):
+
+1. **OpenVPN.** One that will do is left as it is: 2.6 or later on the gateway, 2.5 on a workstation,
+   with its *TAP-Windows6* driver. Otherwise it installs 2.7.10 from OpenVPN's own site, silently,
+   after checking it against the hash pinned in the source: the client and its two drivers, and any
+   features there already, but no GUI or service of its own accord. Without Internet access, put
+   `OpenVPN-2.7.10-I001-amd64.msi` in `%ProgramData%\EasyVPN\Gateway\openvpn` (or `Client\openvpn`)
+   and it is installed from there. OpenVPN 2.4 and older must be uninstalled by hand first; the app says so.
+2. **One TAP driver for all.** Other VPN clients bring the same driver in other versions - eCatcher
+   the one from 2016 - and Windows keeps one file for all of them. An adapter set up for another
+   version does not start (*code 10* in Device Manager), restart or not: adding EasyVPN's used to
+   stop eCatcher's, and updating eCatcher stopped EasyVPN's. So every TAP adapter on the machine,
+   whoever made it, is moved to the newest of the drivers, keeping its name, and again whenever
+   another client's installer puts an old one back.
+3. **The *EasyVPN L2* adapter**, on a workstation, and on a gateway with a Layer 2 facility. It must
+   not only be there but start.
+4. **A restart**, when Windows needs one. EasyVPN never restarts a machine by itself; both apps say
+   so at the top, with *Restart now*, until it is done, and the workstation app shows a notification.
+
+Do not uninstall OpenVPN on a machine with eCatcher: OpenVPN's uninstaller takes every TAP adapter
+with it, eCatcher's too, which then needs eCatcher installed again. EasyVPN puts back only its own.
+
+It changes nothing while a facility is connected, or another VPN is up through a TAP adapter or this
+OpenVPN: it waits. What it did is in the app's Activity, and the installer's own log in
+`openvpn\install.log` beside the settings.
 
 ## Updates
 
@@ -322,7 +357,7 @@ has one of each kind.
 | `globalprotect` | Palo Alto Networks GlobalProtect, its own app, which has no command line on Windows: the EasyVPN Gateway app, started by the gateway in a desktop session, brings up its status panel, chooses the portal, presses Connect, signs in if it asks and waits until it shows Connected. The portal must let users disconnect (On-demand). | `portal`, `user` |
 | `forticlient` | FortiClient 7.4.6 or later, SSL VPN or IPsec, through `FortiVPN.exe --cli`: a tunnel already made in FortiClient | `tunnel`, `user`, `certificate` |
 | `windows` | The VPN built into Windows (IKEv2, SSTP, L2TP), dialled with `rasdial`. Create the connection with `Add-VpnConnection -AllUserConnection`. | `name`, `user` |
-| `openvpn` | OpenVPN 2.6+ community client. Sophos SSL VPN `.ovpn` profiles too, with no Sophos software. `legacy`: `true` allows certificates signed with SHA1 or with short RSA keys (`--tls-cert-profile insecure`), which OpenVPN 2.6 refuses otherwise. | `config`, `user`, `legacy` |
+| `openvpn` | OpenVPN 2.6+ community client, which the gateway [installs](#openvpn). Sophos SSL VPN `.ovpn` profiles too, with no Sophos software. `legacy`: `true` allows certificates signed with SHA1 or with short RSA keys (`--tls-cert-profile insecure`), which OpenVPN 2.6 refuses otherwise. | `config`, `user`, `legacy` |
 | `wireguard` | WireGuard for Windows | `config` |
 | `cisco` | Cisco Secure Client / AnyConnect, through `vpncli` | `host`, `user`, `group` |
 | `sophos` | Sophos Connect, through `sccli`: IPsec (`.scx`) and provisioning (`.pro`) files | `config`, `connection`, `user` |
@@ -459,21 +494,18 @@ WORKSTATION                                                   GATEWAY
   "layer2": true, "check": "192.168.20.10:102", "timeout": 180 }
 ```
 
-**Setting it up.** Both ends need OpenVPN's TAP-Windows6 driver, which EasyVPN does not ship:
-install OpenVPN 2.6 or later, with its TAP driver, on the gateway and on each workstation that uses
-Layer 2 facilities. Its `tapctl` then makes the *EasyVPN L2* adapter, as SYSTEM:
+**Setting it up.** Both ends need OpenVPN's TAP-Windows6 driver, and an *EasyVPN L2* adapter on it,
+which its `tapctl` makes. [EasyVPN sees to both](#openvpn):
 
-- on a **workstation** the agent does it by itself, the first time a Layer 2 facility is connected
-  (and gives it a high metric, so a default gateway from a facility's DHCP never wins over the PC's
-  own). Without OpenVPN, connecting says so and where to get it;
-- on the **gateway**, the gateway app's *Layer 2* check has an *Add the adapter* button. Then bridge
-  the two adapters, once, by hand, since Windows has no supported command for it: in Network
+- on a **workstation** the adapter is there from the start (with a high metric, so a default gateway
+  from a facility's DHCP never wins over the PC's own);
+- on the **gateway** it is added once there is a Layer 2 facility, within half an hour, or at once
+  with *Add the adapter* on the gateway app's *Layer 2* check. Then bridge the two adapters, once, by hand, since Windows has no supported command for it: in Network
   Connections (the check's *Open Network Connections* button) select *EasyVPN L2* and the VPN
   client's Layer 2 adapter, right-click, and choose *Bridge Connections*. Bridge VPN adapters only,
   never the gateway's own network. The check turns green once it is bridged.
 
-The install scripts' `-Layer2` switch adds the adapter at install time instead. A Layer 2 facility on
-a gateway without its *EasyVPN L2* adapter fails straight away, saying so.
+A Layer 2 facility on a gateway without its *EasyVPN L2* adapter fails straight away, saying so.
 
 **Try it on the real gateway before relying on it.** The pieces this could not be tested with:
 

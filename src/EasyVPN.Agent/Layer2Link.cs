@@ -10,7 +10,7 @@ namespace EasyVPN.Agent;
 /// the facility's LAN - DHCP, broadcasts, PROFINET discovery and all. When the link ends the cable
 /// is pulled out, so nothing meant for the facility goes anywhere else.
 /// </summary>
-public sealed class Layer2Link(RecentLog log)
+public sealed class Layer2Link(OpenVpnSetup openVpn, RecentLog log)
 {
     private Task? _run;
     private CancellationTokenSource? _stop;
@@ -56,8 +56,8 @@ public sealed class Layer2Link(RecentLog log)
     {
         try
         {
-            // Made the first time a Layer 2 facility is used, when OpenVPN's TAP driver is there.
-            await Layer2Setup.EnsureAdapterAsync(workstation: true, log.Add, ct);
+            // There since EasyVPN was installed, unless something was in the way then.
+            await openVpn.EnsureAdapterAsync(ct);
             using var tap = TapAdapter.Open(Defaults.Layer2Adapter);
             using var socket = await gateway.OpenLayer2Async(ct);
             tap.SetConnected(true);

@@ -60,6 +60,9 @@ public sealed class GatewayViewModel : ObservableObject
     /// <summary>The service is about to install an update, which replaces this app too.</summary>
     public event Action? UpdateInstalling;
 
+    /// <summary>Asks the person whether to restart the gateway.</summary>
+    public Func<bool>? ConfirmRestart { get; set; }
+
     public AsyncRelayCommand ConnectCommand { get; }
     public AsyncRelayCommand DisconnectCommand { get; }
     public AsyncRelayCommand CheckCommand { get; }
@@ -103,7 +106,7 @@ public sealed class GatewayViewModel : ObservableObject
 
     public bool HasNoFacilities => _serviceOnline && _overview is not null && Facilities.Count == 0;
 
-    /// <summary>What the gateway itself needs: the firewall, Layer 2.</summary>
+    /// <summary>What the gateway itself needs: OpenVPN, the firewall, sharing, Layer 2.</summary>
     public ObservableCollection<CheckRow> SystemChecks { get; } = [];
 
     /// <summary>Those of its own checks that are not fine: a banner each.</summary>
@@ -439,6 +442,10 @@ public sealed class GatewayViewModel : ObservableObject
             case GatewayFix.Bridge:
                 Elevated.Open("ncpa.cpl");
                 break;
+            case GatewayFix.Restart:
+                if (ConfirmRestart?.Invoke() == true && !await WindowsRestart.NowAsync())
+                    Error = "Windows did not restart. Restart it from the Start menu.";
+                break;
             case { } page:
                 Elevated.Open(page);
                 break;
@@ -633,6 +640,7 @@ public sealed class CheckRow(CheckResult result)
         null => null,
         GatewayFix.Layer2Adapter => "Add the adapter",
         GatewayFix.Bridge => "Open Network Connections",
+        GatewayFix.Restart => "Restart now",
         GatewayFix.OpenVpnDownload => "Download OpenVPN",
         _ => "Open",
     };

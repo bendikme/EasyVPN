@@ -4,19 +4,16 @@
 
         .\install-client.ps1                                   install or update
         .\install-client.ps1 -Gateway gw01 -AccessKey <key>    and choose the gateway too
-        .\install-client.ps1 -Layer2                           and add the "EasyVPN L2" adapter
         .\install-client.ps1 -Uninstall                        remove it again
 
-    The gateway can also be chosen later, in the app's Settings. -Layer2 is for Layer 2 facilities
-    (a Tosibox Lock in Layer 2 mode, say); it needs OpenVPN 2.6 or later installed first, for its
-    TAP-Windows6 driver.
+    The gateway can also be chosen later, in the app's Settings. The agent installs OpenVPN and adds
+    the "EasyVPN L2" adapter by itself, a moment after it starts.
 #>
 #Requires -RunAsAdministrator
 param(
     [switch]$Uninstall,
     [string]$Gateway,
     [string]$AccessKey,
-    [switch]$Layer2,
     [string]$Destination = "$env:ProgramFiles\EasyVPN"
 )
 $ErrorActionPreference = 'Stop'
@@ -47,13 +44,6 @@ if (-not (Get-Service $service -ErrorAction SilentlyContinue)) {
     sc.exe failure $service reset= 86400 actions= restart/5000/restart/5000/restart/60000 | Out-Null
 }
 Start-Service $service
-
-# The agent also adds it by itself, the first time a Layer 2 facility is connected.
-if ($Layer2) {
-    $output = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Destination 'layer2.ps1') Create -Workstation
-    if ($LASTEXITCODE) { throw ($output | Select-Object -Last 1) }
-    $output
-}
 
 $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
 $link.TargetPath = Join-Path $Destination 'EasyVPN.exe'

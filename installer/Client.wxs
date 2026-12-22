@@ -12,6 +12,9 @@
   %ProgramData%\EasyVPN\Client, which nothing here removes: an update or an uninstall leaves them
   as they are. Only GATEWAY below writes there, through the agent.
 
+  OpenVPN, for Layer 2 facilities, is installed by the agent a moment after it starts: one MSI
+  cannot install another. The app asks for a restart when Windows needs one for it.
+
   Preprocessor variables (wix build -d Name=Value):
     Version     three or four numbers; MSI compares numbers only, so 1.2.3-beta could not upgrade
     PublishDir  artifacts\Client as publish.ps1 made it, without a trailing backslash

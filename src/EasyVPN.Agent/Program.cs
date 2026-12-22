@@ -31,11 +31,20 @@ builder.Services.AddSingleton<Tunnel>();
 builder.Services.AddSingleton<Layer2Link>();
 builder.Services.AddSingleton<Session>();
 builder.Services.AddHostedService(services => services.GetRequiredService<Session>());
+builder.Services.AddSingleton(services => new OpenVpnSetup(
+    AgentSettings.Folder,
+    // A workstation needs only its TAP driver and tapctl, which 2.5 has: someone's own OpenVPN stays as it is.
+    minimum: new Version(2, 5),
+    workstation: true,
+    needsAdapter: () => true,
+    idle: () => services.GetRequiredService<Session>().IsIdle,
+    services.GetRequiredService<RecentLog>(),
+    WindowsServiceHelpers.IsWindowsService()));
 // Only the installed service updates itself, and by itself only while nothing is connected.
 builder.Services.AddSingleton(services => new Updater(
     "Client",
     AgentSettings.Folder,
-    () => services.GetRequiredService<Session>().IsIdle,
+    () => services.GetRequiredService<Session>().IsIdle && !services.GetRequiredService<OpenVpnSetup>().IsBusy,
     services.GetRequiredService<RecentLog>(),
     WindowsServiceHelpers.IsWindowsService()));
 
@@ -51,7 +60,8 @@ app.Use((context, next) =>
 });
 
 var api = app.MapGroup("/api");
-api.MapGet("/status", (Session session, Updater updater) => session.Status with { Update = updater.Status });
+api.MapGet("/status", (Session session, Updater updater, OpenVpnSetup openVpn) =>
+    session.Status with { Update = updater.Status, OpenVpn = openVpn.Status });
 api.MapPost("/update/check", (Updater updater, CancellationToken ct) => updater.CheckNowAsync(ct));
 api.MapPost("/update/install", (Updater updater) => updater.InstallNow());
 api.MapGet("/settings", (Session session) => session.Settings);
@@ -69,6 +79,7 @@ api.MapPost("/disconnect", (Session session, CancellationToken ct) => Gateway(se
 }));
 
 app.Services.GetRequiredService<Updater>().Start(app.Lifetime.ApplicationStopping);
+app.Services.GetRequiredService<OpenVpnSetup>().Start(app.Lifetime.ApplicationStopping);
 app.Run();
 return 0;
 

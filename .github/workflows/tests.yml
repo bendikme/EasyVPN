@@ -1,0 +1,100 @@
+name: Tests
+
+# The regression checks, and OpenVPN's setup for real, which needs a machine to be thrown away: beside
+# the TAP driver from 2016 that eCatcher brings, which is the one that gets in its way.
+
+on:
+  push:
+    branches:
+      - '**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build
+        run: dotnet build EasyVPN.slnx -warnaserror
+
+      - name: Regression checks
+        run: dotnet run --no-build --project tests/EasyVPN.Tests -- --services
+
+      - name: Install the TAP driver eCatcher brings
+        shell: powershell
+        timeout-minutes: 4
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = "$env:RUNNER_TEMP/tap-windows-9.21.2.exe"
+          Invoke-WebRequest https://build.openvpn.net/downloads/releases/tap-windows-9.21.2.exe -OutFile $exe -UseBasicParsing
+          if ((Get-FileHash $exe).Hash -ne '645BEE92BA4E9F32DDFDD9F8519DC1B9F9FF0B0A8E87E342F08D39DA77E499A9') { throw 'Not the installer expected.' }
+
+          # Windows asks whether to trust a driver's publisher; here there is nobody to answer.
+          $store = New-Object Security.Cryptography.X509Certificates.X509Store 'TrustedPublisher', 'LocalMachine'
+          $store.Open('ReadWrite')
+          $store.Add((Get-AuthenticodeSignature $exe).SignerCertificate)
+          $store.Close()
+
+          Start-Process $exe -ArgumentList '/S', '/SELECT_UTILITIES=1' -Wait
+          $installed = "$env:ProgramFiles/TAP-Windows"
+          # The very file eCatcher 7.1 has.
+          if (-not (Get-FileHash "$installed/driver/tap0901.sys").Hash.StartsWith('89C5CA1440DF1864')) { throw 'Not the driver eCatcher brings.' }
+          $driver = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/driver"
+          Copy-Item "$installed/driver/*", "$installed/bin/tapinstall.exe" $driver
+          Start-Sleep -Seconds 5
+          Get-NetAdapter -IncludeHidden | Where-Object DriverFileName -eq 'tap0901.sys' | Rename-NetAdapter -NewName 'Talk2m-eCatcher'
+          Get-NetAdapter | Format-Table Name, InterfaceDescription, DriverVersion, Status -AutoSize | Out-String -Width 200
+
+      - name: OpenVPN's setup
+        timeout-minutes: 10
+        run: dotnet run --no-build --project tests/EasyVPN.Tests -- --openvpn "$env:RUNNER_TEMP/driver"
+
+      - name: Windows' own account of it
+        if: failure()
+        shell: powershell
+        run: |
+          Get-PnpDevice -Class Net | Format-Table Status, Problem, FriendlyName, InstanceId -AutoSize | Out-String -Width 200
+          Get-Content C:\Windows\INF\setupapi.dev.log -Tail 400
+
+  installers:
+    runs-on: windows-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install the WiX toolset
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.Util.wixext/5.0.2 WixToolset.Firewall.wixext/5.0.2
+
+      # Newer than any release, or the services would update themselves meanwhile.
+      - name: Build the installers
+        run: ./build/release.ps1 -Version 99.0.0
+
+      - name: Install them, and wait for OpenVPN
+        shell: powershell
+        timeout-minutes: 14
+        run: .github/workflows/installers-check.ps1 -Artifacts artifacts

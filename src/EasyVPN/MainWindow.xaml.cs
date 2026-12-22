@@ -69,6 +69,13 @@ public partial class MainWindow : Window
         _model.UpdateCommand.Execute(null);
     }
 
+    private async void OnRestartClick(object sender, RoutedEventArgs e)
+    {
+        if (MessageBox.Show(this, "Restart this PC now? Save your work first.",
+                "EasyVPN", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
+            await _model.RestartAsync();
+    }
+
     private void OnMinimizeClick(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);
 
     private void OnMaximizeClick(object sender, RoutedEventArgs e) => WindowFrame.ToggleMaximized(this);

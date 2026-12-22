@@ -97,6 +97,19 @@ public sealed record UpdateStatus(
     DateTimeOffset? Checked = null,
     bool Automatic = true);
 
+public enum OpenVpnState
+{
+    /// <summary>Not looked yet, or a development build, which leaves it alone.</summary>
+    Unknown,
+    Installing,
+    Ready,
+    RestartNeeded,
+    Problem,
+}
+
+/// <summary>Where a service is with OpenVPN on its machine; the message says what is not as it should be, or being done.</summary>
+public sealed record OpenVpnStatus(OpenVpnState State, string? Message = null);
+
 public enum CheckLevel
 {
     Ok,
@@ -122,7 +135,10 @@ public static class GatewayFix
     /// <summary>Network Connections, to bridge "EasyVPN L2" with the VPN's Layer 2 adapter.</summary>
     public const string Bridge = "bridge";
 
-    /// <summary>Where OpenVPN, and with it the TAP-Windows6 driver, comes from.</summary>
+    /// <summary>Restarts the gateway, after asking.</summary>
+    public const string Restart = "restart";
+
+    /// <summary>Where OpenVPN, and with it the TAP-Windows6 driver, comes from: for when the service could not install it.</summary>
     public const string OpenVpnDownload = "https://openvpn.net/community-downloads/";
 }
 
@@ -134,7 +150,8 @@ public sealed record AgentStatus(
     bool GatewayOnline,
     bool TunnelUp,
     IReadOnlyList<LogLine> Log,
-    UpdateStatus? Update = null);
+    UpdateStatus? Update = null,
+    OpenVpnStatus? OpenVpn = null);
 
 /// <summary>A workstation's address on the tunnel, which the gateway keeps for it: the same one each time.</summary>
 public sealed record TunnelLease(string Address, int PrefixLength);

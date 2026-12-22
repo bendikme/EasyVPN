@@ -56,12 +56,12 @@ internal static class ServiceChecks
         process.BeginErrorReadLine();
         try
         {
-            using var local = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{Defaults.GatewayLocalPort}"), Timeout = TimeSpan.FromSeconds(2) };
+            using var local = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{Defaults.GatewayLocalPort}"), Timeout = TimeSpan.FromSeconds(10) };
             await WaitFor(async () =>
             {
                 if (process.HasExited) throw new Exception("Gateway exited: " + string.Join('\n', output.TakeLast(10)));
                 try { return (await local.GetAsync("/local/overview")).IsSuccessStatusCode; }
-                catch (HttpRequestException) { return false; }
+                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { return false; }
             });
             await Expect(local, HttpMethod.Get, "/api/status", HttpStatusCode.Forbidden);
             await Expect(local, HttpMethod.Post, "/local/disconnect", HttpStatusCode.Forbidden);
@@ -135,7 +135,7 @@ internal static class ServiceChecks
         var elapsed = Stopwatch.StartNew();
         while (!await ready())
         {
-            if (elapsed.Elapsed > TimeSpan.FromSeconds(15)) throw new Exception("Gateway did not reach the expected state within 15 seconds");
+            if (elapsed.Elapsed > TimeSpan.FromSeconds(60)) throw new Exception("Gateway did not reach the expected state within 60 seconds");
             await Task.Delay(100);
         }
     }

@@ -288,6 +288,18 @@ public sealed class MainViewModel : ObservableObject
         ? "Tunnel to the gateway down"
         : null;
 
+    // ---------------------------------------------------------------- OpenVPN, for Layer 2 facilities
+
+    /// <summary>What keeps OpenVPN from working on this PC: a restart, or what the agent could not do.</summary>
+    public string? OpenVpnMessage => _status?.OpenVpn is { State: OpenVpnState.RestartNeeded or OpenVpnState.Problem } openVpn ? openVpn.Message : null;
+
+    public bool RestartNeeded => _status?.OpenVpn?.State == OpenVpnState.RestartNeeded;
+
+    public async Task RestartAsync()
+    {
+        if (!await WindowsRestart.NowAsync()) Error = "Windows did not restart. Restart it from the Start menu.";
+    }
+
     // ---------------------------------------------------------------- updates
 
     public UpdateStatus? Update => _status?.Update;
@@ -342,7 +354,7 @@ public sealed class MainViewModel : ObservableObject
     };
 
     /// <summary>The connection as the last poll saw it, for the notifications.</summary>
-    public ConnectionView Connection => new(_agentOnline, State, _status?.FacilityId, Active?.Name, StatusMessage);
+    public ConnectionView Connection => new(_agentOnline, State, _status?.FacilityId, Active?.Name, StatusMessage, RestartNeeded ? OpenVpnMessage : null);
 
     /// <summary>This app asked to connect or disconnect within the last minute: what follows is no news to this user.</summary>
     public bool AskedRecently => DateTime.UtcNow - _askedAt < TimeSpan.FromMinutes(1);

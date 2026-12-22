@@ -2,8 +2,9 @@ namespace EasyVPN.Gateway;
 
 /// <summary>
 /// What the gateway needs to do its job: the firewall letting workstations in, Internet Connection
-/// Sharing to share a VPN with them, each facility's VPN client and settings (asked of its
-/// connector), and for Layer 2 facilities a bridged "EasyVPN L2" adapter. Nothing here connects
+/// Sharing to share a VPN with them, OpenVPN (which <see cref="OpenVpnSetup"/> installs), each
+/// facility's VPN client and settings (asked of its connector), and for Layer 2 facilities a
+/// bridged "EasyVPN L2" adapter. Nothing here connects
 /// anything.
 ///
 /// Checked here, in the background, at the gateway's own pace - a connector's check is a PowerShell
@@ -13,7 +14,7 @@ namespace EasyVPN.Gateway;
 /// known (<see cref="Results"/>), which takes no time, and asks for a fresh round with Refresh. A
 /// round once started is finished, whoever stops waiting for it.
 /// </summary>
-public sealed class GatewayChecks(FacilityCatalog catalog, Connectors connectors, Sharing sharing, GatewaySettings settings, RecentLog log) : IDisposable
+public sealed class GatewayChecks(FacilityCatalog catalog, Connectors connectors, Sharing sharing, OpenVpnSetup openVpn, GatewaySettings settings, RecentLog log) : IDisposable
 {
     /// <summary>The rule the installer makes.</summary>
     private const string FirewallRule = "EasyVPN Gateway";
@@ -41,7 +42,7 @@ public sealed class GatewayChecks(FacilityCatalog catalog, Connectors connectors
             var facilities = catalog.All();
             if (_round is not { IsCompleted: false } && Due(facilities)) _round = Task.Run(RoundAsync);
             return new GatewayCheckRun(
-                [.. _system, .. facilities.Select(f => _facilities.GetValueOrDefault(f.Id).Result).OfType<CheckResult>()],
+                [.. OpenVpn(), .. _system, .. facilities.Select(f => _facilities.GetValueOrDefault(f.Id).Result).OfType<CheckResult>()],
                 _round is { IsCompleted: false });
         }
     }
@@ -52,10 +53,13 @@ public sealed class GatewayChecks(FacilityCatalog catalog, Connectors connectors
     private bool Due(IReadOnlyList<Facility> facilities) =>
         SystemDue() || facilities.Any(f => FacilityDue(f, connectors.Fingerprint(f)));
 
-    private bool SystemDue() => _systemAt < DateTime.UtcNow - SystemAge || _systemAt < _fresh;
+    private bool SystemDue() => _systemAt < DateTime.UtcNow - SystemAge || _systemAt < Fresh;
+
+    /// <summary>What was checked before this is checked again: asked for, or OpenVPN was installed since.</summary>
+    private DateTime Fresh => _fresh > openVpn.ChangedAt ? _fresh : openVpn.ChangedAt;
 
     private bool FacilityDue(Facility facility, string key) =>
-        !_facilities.TryGetValue(facility.Id, out var known) || known.Key != key || known.At < DateTime.UtcNow - FacilityAge || known.At < _fresh;
+        !_facilities.TryGetValue(facility.Id, out var known) || known.Key != key || known.At < DateTime.UtcNow - FacilityAge || known.At < Fresh;
 
     /// <summary>
     /// The checks due, in turn. The scripts run one at a time on a small machine - two processors -
@@ -74,7 +78,8 @@ public sealed class GatewayChecks(FacilityCatalog catalog, Connectors connectors
             {
                 var results = new List<CheckResult> { Firewall() };
                 if (facilities.Any(f => !f.Layer2)) results.Add(await SharingAsync(ct));
-                if (facilities.Any(f => f.Layer2)) results.Add(await Layer2Async(ct));
+                // OpenVPN first: until it is right, its own check says what is missing.
+                if (facilities.Any(f => f.Layer2) && openVpn.Status.State is OpenVpnState.Ready or OpenVpnState.Unknown) results.Add(await Layer2Async(ct));
                 lock (_sync) (_system, _systemAt) = (results, DateTime.UtcNow);
             }
 
@@ -110,6 +115,21 @@ public sealed class GatewayChecks(FacilityCatalog catalog, Connectors connectors
         {
             log.Add($"Checking the facilities stopped: {ex.Message}");
         }
+    }
+
+    /// <summary>OpenVPN, as it is this moment: it is being looked after all the time.</summary>
+    private IEnumerable<CheckResult> OpenVpn()
+    {
+        const string subject = "OpenVPN";
+        var status = openVpn.Status;
+        if (status.State == OpenVpnState.Unknown) yield break;
+        yield return status.State switch
+        {
+            OpenVpnState.Ready => new(subject, CheckLevel.Ok, "OpenVPN and its TAP driver are installed."),
+            OpenVpnState.Installing => new(subject, CheckLevel.Warning, $"{status.Message}."),
+            OpenVpnState.RestartNeeded => new(subject, CheckLevel.Problem, status.Message!, GatewayFix.Restart),
+            _ => new(subject, CheckLevel.Problem, status.Message!, GatewayFix.OpenVpnDownload),
+        };
     }
 
     private CheckResult Firewall()

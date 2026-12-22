@@ -10,14 +10,14 @@ public enum NoticeLevel
 /// <summary>A notification: what happened to the connection, in a few words.</summary>
 public sealed record Notice(string Title, string Text, NoticeLevel Level);
 
-/// <summary>The connection as one poll of the agent saw it.</summary>
-public sealed record ConnectionView(bool AgentOnline, ConnectionState State, string? FacilityId, string? FacilityName, string? Message);
+/// <summary>The connection as one poll of the agent saw it, and why this PC needs a restart, when it does.</summary>
+public sealed record ConnectionView(bool AgentOnline, ConnectionState State, string? FacilityId, string? FacilityName, string? Message, string? Restart = null);
 
 /// <summary>
 /// What is worth a notification, from one poll to the next: connected, interrupted, back again,
 /// failed, the agent gone - and disconnected, unless this app asked for it (a switch made from
-/// another workstation is news; one's own Disconnect is not). Nothing for what was already so
-/// when the app started.
+/// another workstation is news; one's own Disconnect is not) - and that this PC needs a restart.
+/// Nothing for what was already so when the app started.
 /// </summary>
 public sealed class Notices
 {
@@ -36,6 +36,7 @@ public sealed class Notices
             notices.Add(new("EasyVPN Agent stopped", "EasyVPN cannot connect until the EasyVPN Agent service runs again.", NoticeLevel.Warning));
             return notices;
         }
+        if (before.Restart is null && now.Restart is { } restart) notices.Add(new("Restart needed", restart, NoticeLevel.Warning));
         if (!before.AgentOnline || !now.AgentOnline) return notices;
 
         var same = string.Equals(before.FacilityId, now.FacilityId, StringComparison.OrdinalIgnoreCase);

@@ -1,5 +1,6 @@
 <#
-    openvpn - an OpenVPN profile, run by OpenVPN itself (the community client, 2.6 or later).
+    openvpn - an OpenVPN profile, run by OpenVPN itself (the community client, 2.6 or later), which
+    the gateway installs.
 
     Settings:  config   full path to the .ovpn file (required)
                user     the user name, when the server asks for one; the password is the
@@ -14,7 +15,8 @@ param([ValidateSet('Connect', 'Disconnect', 'Check')][string]$Action)
 $ErrorActionPreference = 'Stop'
 trap { Write-Output $_.Exception.Message; exit 1 }
 
-$openvpn = "$env:ProgramFiles\OpenVPN\bin\openvpn.exe"
+$openvpn = (Get-ItemProperty 'HKLM:\SOFTWARE\OpenVPN' -ErrorAction SilentlyContinue).exe_path
+if (-not $openvpn) { $openvpn = "$env:ProgramFiles\OpenVPN\bin\openvpn.exe" }
 $authFile = Join-Path $env:EASYVPN_WORK 'auth.txt'
 $logFile = Join-Path $env:EASYVPN_WORK 'openvpn.log'
 # OpenVPN exits cleanly, taking its routes with it, when this event is set (its --service option).

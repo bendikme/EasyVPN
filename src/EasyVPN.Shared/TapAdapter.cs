@@ -33,15 +33,44 @@ public sealed class TapAdapter : IDisposable
             string.Equals(nic.Name, name, StringComparison.OrdinalIgnoreCase)
             && nic.Description.StartsWith("TAP-Windows", StringComparison.OrdinalIgnoreCase));
 
-    /// <exception cref="InvalidOperationException">There is no such adapter.</exception>
+    /// <summary>
+    /// Whether that adapter is there and works. Being listed is not enough: Windows can go on
+    /// listing one whose driver no longer starts it. Its device is gone then.
+    /// </summary>
+    public static bool Works(string name)
+    {
+        if (Find(name) is not { } nic) return false;
+        try
+        {
+            OpenDevice(nic).Dispose();
+            return true;
+        }
+        catch (FileNotFoundException)
+        {
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // In use, or not for this user to open: it is there.
+            return true;
+        }
+    }
+
+    private static SafeFileHandle OpenDevice(NetworkInterface nic) =>
+        File.OpenHandle($@"\\.\Global\{nic.Id}.tap", FileMode.Open, FileAccess.ReadWrite, FileShare.None, FileOptions.Asynchronous);
+
+    /// <exception cref="InvalidOperationException">There is no such adapter, or it does not start.</exception>
     /// <exception cref="IOException">Another program has it open.</exception>
     public static TapAdapter Open(string name)
     {
         var nic = Find(name) ?? throw new InvalidOperationException($"This PC has no TAP adapter called \"{name}\".");
         try
         {
-            var handle = File.OpenHandle($@"\\.\Global\{nic.Id}.tap", FileMode.Open, FileAccess.ReadWrite, FileShare.None, FileOptions.Asynchronous);
-            return new TapAdapter(handle);
+            return new TapAdapter(OpenDevice(nic));
+        }
+        catch (FileNotFoundException)
+        {
+            throw new InvalidOperationException($"The \"{name}\" adapter does not start.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

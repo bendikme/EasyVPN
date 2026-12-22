@@ -7,5 +7,6 @@
     <ProjectReference Include="..\..\src\EasyVPN.Agent\EasyVPN.Agent.csproj" />
     <ProjectReference Include="..\..\src\EasyVPN.Gateway\EasyVPN.Gateway.csproj" />
     <ProjectReference Include="..\..\src\EasyVPN.GatewayApp\EasyVPN.GatewayApp.csproj" Aliases="GatewayAppAssembly" />
+    <ProjectReference Include="..\..\src\EasyVPN\EasyVPN.csproj" Aliases="AppAssembly" />
   </ItemGroup>
 </Project>

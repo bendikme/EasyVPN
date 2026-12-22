@@ -64,11 +64,22 @@ builder.Services.AddSingleton<Layer2Port>();
 builder.Services.AddSingleton<GatewayChecks>();
 builder.Services.AddSingleton<ConnectionController>();
 builder.Services.AddHostedService(services => services.GetRequiredService<ConnectionController>());
+builder.Services.AddSingleton(services => new OpenVpnSetup(
+    GatewaySettings.Folder,
+    // What the openvpn connector takes.
+    minimum: new Version(2, 6),
+    workstation: false,
+    // Only for a Layer 2 facility: a free TAP adapter is one some other VPN client may take for its own.
+    needsAdapter: () => services.GetRequiredService<FacilityCatalog>().All().Any(f => f.Layer2),
+    idle: () => services.GetRequiredService<ConnectionController>().Status.State is ConnectionState.Disconnected or ConnectionState.Failed,
+    services.GetRequiredService<RecentLog>(),
+    WindowsServiceHelpers.IsWindowsService()));
 // Only the installed service updates itself, and by itself only while no facility is connected.
 builder.Services.AddSingleton(services => new Updater(
     "Gateway",
     GatewaySettings.Folder,
-    () => services.GetRequiredService<ConnectionController>().Status.State is ConnectionState.Disconnected or ConnectionState.Failed,
+    () => services.GetRequiredService<ConnectionController>().Status.State is ConnectionState.Disconnected or ConnectionState.Failed
+        && !services.GetRequiredService<OpenVpnSetup>().IsBusy,
     services.GetRequiredService<RecentLog>(),
     WindowsServiceHelpers.IsWindowsService()));
 
@@ -136,11 +147,11 @@ local.MapPost("/disconnect", (ConnectionController controller) =>
     return Results.NoContent();
 });
 // Adds the "EasyVPN L2" adapter: it takes SYSTEM or an administrator, which this service is.
-local.MapPost("/layer2", async (RecentLog log, CancellationToken ct) =>
+local.MapPost("/layer2", async (OpenVpnSetup openVpn, CancellationToken ct) =>
 {
     try
     {
-        await Layer2Setup.EnsureAdapterAsync(workstation: false, log.Add, ct);
+        await openVpn.EnsureAdapterAsync(ct);
         return Results.NoContent();
     }
     catch (InvalidOperationException ex)
@@ -150,6 +161,7 @@ local.MapPost("/layer2", async (RecentLog log, CancellationToken ct) =>
 });
 
 app.Services.GetRequiredService<Updater>().Start(app.Lifetime.ApplicationStopping);
+app.Services.GetRequiredService<OpenVpnSetup>().Start(app.Lifetime.ApplicationStopping);
 app.Run();
 return 0;
 

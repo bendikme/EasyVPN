@@ -26,6 +26,7 @@ public sealed class ConnectionController(
     Hub hub,
     Sharing sharing,
     Layer2Port layer2,
+    OpenVpnSetup openVpn,
     RecentLog log) : BackgroundService
 {
     private static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(10);
@@ -149,9 +150,10 @@ public sealed class ConnectionController(
 
     private async Task ConnectAsync(int request, Facility facility, CancellationToken ct)
     {
-        if (facility.Layer2 && TapAdapter.Find(Defaults.Layer2Adapter) is null)
+        if (facility.Layer2 && !TapAdapter.Works(Defaults.Layer2Adapter))
         {
-            Set(request, ConnectionState.Failed,
+            // What keeps the adapter from working, when that is known; or else there is none.
+            Set(request, ConnectionState.Failed, openVpn.Status.Message ??
                 $"{facility.Name} is set to Layer 2, which needs an \"{Defaults.Layer2Adapter}\" adapter on the gateway, bridged with its VPN client's Layer 2 adapter, and this gateway has none. Add it in the EasyVPN Gateway app on the gateway, or turn Layer 2 off for {facility.Name} in the facility editor.");
             return;
         }

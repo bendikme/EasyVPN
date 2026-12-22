@@ -22,6 +22,9 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         DataContext = model;
+        model.ConfirmRestart = () => MessageBox.Show(this,
+            model.IsBusy ? "Restarting disconnects the facility for every workstation. Restart the gateway now?" : "Restart the gateway now?",
+            "EasyVPN Gateway", MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK;
         SourceInitialized += (_, _) => ThemeService.TitleBar(this);
         InputBindings.Add(new KeyBinding(new RelayCommand(() => SearchBox.Focus()), Key.F, ModifierKeys.Control));
 

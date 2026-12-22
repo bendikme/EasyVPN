@@ -1,7 +1,5 @@
-using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Reflection;
-using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace EasyVPN;
@@ -175,16 +173,10 @@ public sealed class Updater(string product, string folder, Func<bool> idle, Rece
 
             // msiexec carries on when the MSI stops this service: a service's processes are not stopped with it.
             var logFile = Path.Combine(Folder, $"install-{latest}.log");
-            using var install = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "msiexec.exe"))
-            {
-                ArgumentList = { "/i", msi, "/qn", "/norestart", "/l*v", logFile },
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            }) ?? throw new InvalidOperationException("msiexec did not start.");
-            await install.WaitForExitAsync(ct);
+            var code = await Msi.RunAsync(["/i", msi, "/qn", "/norestart", "/l*v", logFile], ct);
 
             // Still here: the installer gave up before it replaced this service.
-            throw new InvalidOperationException($"The installer stopped with exit code {install.ExitCode}; {logFile} says why.");
+            throw new InvalidOperationException($"The installer stopped with exit code {code}; {logFile} says why.");
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidOperationException or InvalidDataException or TaskCanceledException && !ct.IsCancellationRequested)
         {
@@ -206,23 +198,7 @@ public sealed class Updater(string product, string folder, Func<bool> idle, Rece
 
         foreach (var old in Directory.EnumerateFiles(Folder, "*.msi*")) File.Delete(old);
         var path = Path.Combine(Folder, asset.Name);
-        var partial = path + ".part";
-        using (var limit = CancellationTokenSource.CreateLinkedTokenSource(ct))
-        {
-            limit.CancelAfter(TimeSpan.FromMinutes(30));
-            await using var download = await Http.GetStreamAsync(asset.BrowserDownloadUrl, limit.Token);
-            await using var file = File.Create(partial);
-            await download.CopyToAsync(file, limit.Token);
-        }
-
-        string actual;
-        await using (var file = File.OpenRead(partial)) actual = Convert.ToHexStringLower(await SHA256.HashDataAsync(file, ct));
-        if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
-        {
-            File.Delete(partial);
-            throw new InvalidDataException($"{asset.Name} does not match its checksum, so it was not installed.");
-        }
-        File.Move(partial, path, overwrite: true);
+        await Download.ToFileAsync(Http, asset.BrowserDownloadUrl, path, expected, ct);
         return path;
     }
 
